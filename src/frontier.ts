@@ -366,7 +366,7 @@ export class Frontier {
   }
 
   get(key: string): UrlRow | undefined { return this.db.prepare('SELECT * FROM urls WHERE url_key=?').get(key) as unknown as UrlRow | undefined; }
-  getByUrl(raw: string): UrlRow | undefined { const parsed = parseCrawlUrl(raw); return parsed.ok ? this.get(urlKey(parsed.url)) : undefined; }
+  getByUrl(raw: string): UrlRow | undefined { const parsed = parseCrawlUrl(raw, undefined, this.policy.trackingParams); return parsed.ok ? this.get(urlKey(parsed.url)) : undefined; }
   /** Counts per state, read from the trigger-maintained `states` table: O(1), safe to call from /status on a frontier of any size. */
   stats(): Record<State, number> {
     const out: Record<State, number> = { PENDING: 0, IN_FLIGHT: 0, DONE: 0, BLOCKED: 0, FAILED: 0 };

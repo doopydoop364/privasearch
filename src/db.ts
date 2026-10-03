@@ -17,8 +17,9 @@ import { urlKey } from './url.js';
  * `domains`, `states`, `domain_links` tables. The per-domain and per-state counters are maintained by TRIGGERS on `urls`, in the same transaction as every
  * state change, so they cannot drift (a crash or a rollback takes the counters with it) and no code path can forget to update them. `rebuildCounters`
  * recomputes them from `urls` (used by the migration and by the consistency test). The migration runs in ONE transaction: it applies completely or not at all.
+ * Schema version 5 adds approximate-content fingerprints and a bounded demand-outcome ledger, with numeric progress counters and no query text.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS documents (
@@ -153,6 +154,32 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(row => row.name === column);
 }
 
+/** Additive quality metadata. Query text is never persisted; forgetting a query removes its outcomes too. */
+function migrateV5(db: DatabaseSync): void {
+  inTransaction(db, () => {
+    for (const [column, ddl] of [['no_progress_rounds', 'INTEGER NOT NULL DEFAULT 0'], ['round_strong', 'INTEGER NOT NULL DEFAULT 0']] as const)
+      if (!hasColumn(db, 'queries', column)) db.exec(`ALTER TABLE queries ADD COLUMN ${column} ${ddl}`);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS document_fingerprints (
+        url_key TEXT NOT NULL REFERENCES documents(url_key) ON DELETE CASCADE, bucket INTEGER NOT NULL,
+        PRIMARY KEY (url_key, bucket)
+      ) STRICT, WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS fingerprints_bucket ON document_fingerprints(bucket);
+      CREATE TABLE IF NOT EXISTS demand_candidates (
+        qkey TEXT NOT NULL REFERENCES queries(qkey) ON DELETE CASCADE, url_key TEXT NOT NULL, domain TEXT NOT NULL,
+        scheduled_at INTEGER NOT NULL, useful INTEGER,
+        PRIMARY KEY (qkey, url_key)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS demand_domain_outcomes (
+        qkey TEXT NOT NULL REFERENCES queries(qkey) ON DELETE CASCADE, domain TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, useful INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (qkey, domain)
+      ) STRICT, WITHOUT ROWID;
+      PRAGMA user_version=5;
+    `);
+  });
+}
+
 export function initSchema(db: DatabaseSync): void {
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
   db.exec(TABLES);
@@ -186,7 +213,7 @@ export function initSchema(db: DatabaseSync): void {
       db.exec('INSERT OR IGNORE INTO docs_index (id, url_key) SELECT rowid, url_key FROM docs_fts');
     }
     if (version < 4) migrateV4(db); // creates the v4 structures, backfills, installs the triggers and sets user_version=4, all in one transaction
-    db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
+    if (version < 5) migrateV5(db);
   }
 }
 

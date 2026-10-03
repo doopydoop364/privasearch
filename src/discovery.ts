@@ -3,6 +3,7 @@ import { DocumentStore } from './documents.js';
 import type { RankedHit } from './ranking.js';
 import { registrableDomain } from './domain.js';
 import { parseCrawlUrl, urlKey } from './url.js';
+import { withinSite } from './query.js';
 
 /**
  * Query-to-URL discovery. A plain text query does not say which URLs to crawl, so demand crawling asks a small list of sources for candidate
@@ -23,6 +24,7 @@ export interface DiscoveryContext {
   query?: string;
   /** At most this many candidates per registrable domain (default 2), so one giant site cannot fill a demand round. */
   maxPerDomain?: number;
+  site?: string;
 }
 /** What a query asks for: a specific address (a URL or a bare domain), or topical information. Navigational intent without an address cannot be told apart from a topic, so it is not guessed. */
 export type QueryIntent = 'url' | 'informational';
@@ -49,6 +51,27 @@ export const frontierSource: CandidateSource = ({ db, terms, limit }) => {
   const rows = db.prepare(`SELECT url, ${score} AS matches FROM urls WHERE state='PENDING' AND queue='PUBLIC' AND (${score}) > 0 ORDER BY matches DESC, priority DESC, url LIMIT ?`)
     .all(...like, ...like, limit) as unknown as Array<{ url: string }>;
   return rows.map(row => row.url);
+};
+
+/** Search the topics of linking pages, so an opaque target URL can still be discovered. No anchor text is invented. */
+export const contextSource: CandidateSource = ({ db, documents, terms, limit }) => {
+  if (terms.length === 0) return [];
+  const state = db.prepare('SELECT state, queue FROM urls WHERE url_key=?');
+  const out: string[] = []; const seen = new Set<string>();
+  for (const page of documents.candidates(terms.join(' '), 'OR', 20)) {
+    if (page.lowValue) continue;
+    const links = documents.outlinks(page.urlKey);
+    links.sort((a, b) => Number(terms.some(t => b.url.toLowerCase().includes(t))) - Number(terms.some(t => a.url.toLowerCase().includes(t))) || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
+    let taken = 0;
+    for (const link of links) {
+      const known = state.get(link.key) as { state: string; queue: string } | undefined;
+      if (seen.has(link.url) || (known && !(known.state === 'PENDING' && known.queue === 'PUBLIC'))) continue;
+      seen.add(link.url); out.push(link.url);
+      if (out.length >= limit) return out;
+      if (++taken >= 3) break;
+    }
+  }
+  return out;
 };
 
 /** Links out of the best-matching pages that PrivaSearch has never fetched: related pages are usually linked from the pages that mention the topic. */
@@ -84,7 +107,7 @@ export function discover(sources: CandidateSource[], context: DiscoveryContext):
   const seen = new Set<string>(); const out: string[] = []; const perDomain = new Map<string, number>(); const cap = context.maxPerDomain ?? 2;
   for (const source of sources) {
     for (const raw of source(context)) {
-      const parsed = parseCrawlUrl(raw); if (!parsed.ok || seen.has(parsed.url)) continue;
+      const parsed = parseCrawlUrl(raw); if (!parsed.ok || seen.has(parsed.url) || (context.site && !withinSite(parsed.host, context.site))) continue;
       const domain = registrableDomain(parsed.host); const used = perDomain.get(domain) ?? 0; if (used >= cap) continue; // diversity: a source cannot name a whole site
       perDomain.set(domain, used + 1); seen.add(parsed.url); out.push(parsed.url); if (out.length >= context.limit) return out;
     }

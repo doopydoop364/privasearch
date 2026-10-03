@@ -50,7 +50,7 @@ test('weak means fewer than three STRONG results: two good pages, or partial mat
   const partial = p.search('alpine hiking routes'); assert.deepEqual([partial.result.total, partial.result.strong, partial.crawl.triggered], [1, 0, true]); // a partial match only
 });
 
-test('searching the same thing again does not cause a crawl storm: cooldown, order-insensitive, case-insensitive, and it doubles while the query stays weak', () => {
+test('searching again does not cause a crawl storm: cooldown is insensitive to term order and pending work is never counted as a failed round', () => {
   const r = rig();
   assert.equal(r.search('rust language').crawl.state, 'scheduled');
   const queued = demandUrls(r).length;
@@ -59,12 +59,15 @@ test('searching the same thing again does not cause a crawl storm: cooldown, ord
   r.advance(29 * MIN); assert.equal(r.search('rust language').crawl.state, 'cooldown');
   r.advance(2 * MIN); // the first cooldown (30 minutes) is over, but the page is still waiting in the demand queue: in progress, nothing new started
   const again = r.search('rust language').crawl; assert.deepEqual([again.triggered, again.state, again.candidates], [false, 'scheduled', 1]);
-  r.advance(10 * MIN); assert.equal(r.search('rust language').crawl.state, 'cooldown'); // and the lookup is not repeated on every search
-  // a query that keeps being weak is retried less and less often: 30 min, 60 min, 2 h ... capped at 24 h
+  r.advance(10 * MIN); assert.equal(r.search('rust language').crawl.state, 'scheduled'); // it is still pending, with no discovery or new work
+  // Only completed, unproductive rounds double the cooldown.
   const q = rig({ templates: ['https://wiki.example/wiki/{title}', 'https://other.example/{slug}'], maxCandidates: 1 }); assert.equal(q.search('zebra crossing').crawl.state, 'scheduled');
-  q.advance(31 * MIN); assert.equal(q.search('zebra crossing').crawl.state, 'scheduled'); // round two, one candidate each time (the cap), a new one
-  q.advance(31 * MIN); assert.equal(q.search('zebra crossing').crawl.state, 'cooldown'); // the second round doubled the wait to an hour
-  q.advance(30 * MIN); assert.notEqual(q.search('zebra crossing').crawl.state, 'cooldown');
+  q.db.prepare(`UPDATE urls SET state='FAILED' WHERE queue='DEMAND'`).run();
+  q.advance(31 * MIN); assert.equal(q.search('zebra crossing').crawl.state, 'cooldown');
+  q.advance(30 * MIN); assert.equal(q.search('zebra crossing').crawl.state, 'scheduled'); // a new candidate after the hour-long failure cooldown
+  q.db.prepare(`UPDATE urls SET state='FAILED' WHERE queue='DEMAND'`).run();
+  q.advance(61 * MIN); assert.equal(q.search('zebra crossing').crawl.state, 'cooldown'); // two completed failures now require two hours
+  q.advance(60 * MIN); assert.notEqual(q.search('zebra crossing').crawl.state, 'cooldown');
 });
 
 test('only a salted hash of the query is stored: no query text in the database, and the same query hashes the same way', () => {
@@ -108,8 +111,8 @@ test('discovery: known waiting URLs that mention the query are promoted to deman
   l.documents.setLinks(urlKey('https://hub.example/kayaks'), 'hub.example', [link('https://paddle.example/kayak-touring-guide'), link('https://paddle.example/contact'), link('https://hub.example/known')]);
   l.frontier.add('https://hub.example/known', { queue: 'PUBLIC' }, l.time.now); // already known: not a new candidate
   const { crawl } = l.search('kayak touring routes');
-  assert.deepEqual([crawl.state, crawl.candidates], ['scheduled', 2]);
-  assert.deepEqual(demandUrls(l), ['https://paddle.example/contact', 'https://paddle.example/kayak-touring-guide']);
+  assert.deepEqual([crawl.state, crawl.candidates], ['scheduled', 3]);
+  assert.deepEqual(demandUrls(l), ['https://hub.example/known', 'https://paddle.example/contact', 'https://paddle.example/kayak-touring-guide']); // parent-page context promotes an opaque pending URL too
 });
 
 test('templates fill in only letters and digits, cannot change the host or add structure, and unsafe expansions are refused', () => {

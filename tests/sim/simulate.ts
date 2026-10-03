@@ -18,6 +18,7 @@ export interface SimMetrics {
   fetches: number; sites: number; independentSites: number; topSite: string; topSiteShare: number; giantShareFirst100: number; topSiteShareFirst100: number;
   wikiLanguageHosts: number; firstIndependentFetch: number | null; independentFirstSeen: Record<string, number>; pendingByTopSite: number; pendingTotal: number; pendingTopShare: number;
   indexed: number; hostCounts: Record<string, number>; siteCounts: Record<string, number>;
+  usefulIndexed: number; duplicates: number; usefulPagesPer100Fetches: number;
 }
 
 /**
@@ -56,12 +57,15 @@ export async function simulate(options: SimOptions): Promise<SimMetrics> {
   // Counted from `urls` by host, so the same harness runs against the parent commit (which has no domain tables).
   const pendingBySite: Record<string, number> = {}; for (const p of r.db.prepare(`SELECT host, COUNT(*) AS n FROM urls WHERE state='PENDING' GROUP BY host`).all() as unknown as Array<{ host: string; n: number }>) pendingBySite[siteOf(p.host)] = (pendingBySite[siteOf(p.host)] ?? 0) + Number(p.n);
   const pendingTotal = Object.values(pendingBySite).reduce((a, b) => a + b, 0); const pendingTop = Math.max(0, ...Object.values(pendingBySite)); const pendingWiki = pendingBySite['wiki.test'] ?? 0;
-  const indexed = Number((r.db.prepare('SELECT COUNT(*) AS n FROM documents').get() as { n: number }).n);
+  const indexed = r.documents.indexedCount();
+  const usefulIndexed = Number((r.db.prepare('SELECT COUNT(*) AS n FROM documents WHERE duplicate_of IS NULL AND low_value=0').get() as { n: number }).n);
+  const duplicates = r.documents.count().duplicates;
   return {
     fetches: web.fetched.length, sites: Object.keys(siteCounts).length, independentSites: Object.keys(siteCounts).filter(s => INDEPENDENT.includes(s)).length, topSite: String(top[0]), topSiteShare: Number(top[1]) / Math.max(1, web.fetched.length),
     giantShareFirst100: shareOf(GIANT), topSiteShareFirst100: Math.max(0, ...Object.keys(siteCounts).map(s => shareOf([s]))),
     wikiLanguageHosts: Object.keys(hostCounts).filter(h => siteOf(h) === 'wiki.test').length,
     firstIndependentFetch: Math.min(...Object.values(independentFirstSeen), Infinity) === Infinity ? null : Math.min(...Object.values(independentFirstSeen)), independentFirstSeen,
     pendingByTopSite: pendingWiki, pendingTotal, pendingTopShare: pendingTotal === 0 ? 0 : pendingTop / pendingTotal, indexed, hostCounts, siteCounts,
+    usefulIndexed, duplicates, usefulPagesPer100Fetches: web.fetched.length === 0 ? 0 : Math.round(10000 * usefulIndexed / web.fetched.length) / 100,
   };
 }

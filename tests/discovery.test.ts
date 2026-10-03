@@ -99,7 +99,9 @@ test('the planner asks the provider only for a weak search that is being schedul
   assert.equal(r.search('sourdough starter').state, 'none'); await tick(); assert.deepEqual(asked, []); // strong: no provider
   const weak = r.search('quantum gardening'); await tick(); assert.deepEqual([weak.state, asked], ['no_candidates', ['quantum gardening']]); // the planner itself named nothing; the provider did
   assert.equal(r.frontier.getByUrl('https://named.example/page')?.queue, 'DEMAND'); assert.equal(r.frontier.getByUrl('https://named.example/page')?.source, 'provider'); assert.deepEqual(outcomes, [{ ok: true, named: 3, added: 3 }]);
-  r.time.now += 3 * 3600000; fail = true; const again = r.search('quantum gardening'); await tick(); assert.equal(asked.length, 2); assert.deepEqual(outcomes[1], { ok: false, named: 0, added: 0 }); assert.notEqual(again.state, 'disabled');
+  r.time.now += 3 * 3600000; assert.equal(r.search('quantum gardening').state, 'scheduled'); await tick(); assert.equal(asked.length, 1, 'pending provider work is not rediscovered');
+  r.db.prepare(`UPDATE urls SET state='FAILED' WHERE queue='DEMAND'`).run();
+  fail = true; const again = r.search('quantum gardening'); await tick(); assert.equal(asked.length, 2); assert.deepEqual(outcomes[1], { ok: false, named: 0, added: 0 }); assert.notEqual(again.state, 'disabled');
   r.time.now += 100 * 3600000; for (const q of ['another weak query', 'a third weak query', 'a fourth weak query']) { r.search(q); await tick(); } assert.equal(asked.length, 4, 'the hourly cap of 2 held: two of the three searches in this hour reached the provider');
   const stored = JSON.stringify(r.db.prepare('SELECT * FROM queries').all()); assert.equal(stored.includes('quantum'), false, 'the query is never stored as text');
 });

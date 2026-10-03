@@ -94,13 +94,19 @@ export async function startService(config: ServiceConfig, deps: ServiceDeps = {}
   }
   const progress = setInterval(() => log({ event: 'service.progress', frontier: { ...frontier.stats(), ...frontier.detail(clock()), concentration: logConcentration(frontier, clock()), admission: frontier.admission }, documents: documents.count(), links: documents.linkCount(), ...(planner ? { demand: planner.stats() } : {}) }), config.progressMs);
   progress.unref();
+  // Gradually give pre-upgrade documents fingerprints. The primary-key cursor survives restarts and each transaction is bounded.
+  const fingerprints = setInterval(() => {
+    try { if (documents.backfillFingerprints() === 0) clearInterval(fingerprints); }
+    catch { log({ event: 'service.fingerprint_backfill_failed' }); }
+  }, 1000);
+  fingerprints.unref();
   log({ event: 'service.started', ...(version ? { version } : {}), host: config.host, port: address.port, crawling: crawler !== undefined, demand: planner !== undefined, authRequired: config.apiToken !== undefined,
     seedsAdded, seedsRejected, reclaimedLeases: reclaimed, documents: documents.count().indexed });
 
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => stopping ??= (async () => {
     log({ event: 'service.stopping' });
-    clearInterval(progress); clearInterval(pruning); softStop.abort();
+    clearInterval(progress); clearInterval(pruning); clearInterval(fingerprints); softStop.abort();
     await new Promise<void>(resolve => { server.close(() => resolve()); server.closeIdleConnections(); setTimeout(() => server.closeAllConnections(), 2000).unref(); });
     // Let fetches that are already submitted finish; past the deadline, give up on them (their URLs go back to the frontier and are resubmitted under the same key).
     const deadline = setTimeout(() => { hardStop.abort(); }, config.shutdownMs);

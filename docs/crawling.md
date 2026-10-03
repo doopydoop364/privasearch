@@ -52,11 +52,17 @@ A result is **strong** when it contains every query term and scores at least 25 
 
 | State | Condition |
 | --- | --- |
-| `cooldown` | This query already scheduled crawling recently. The cooldown starts at 30 minutes (`PRIVASEARCH_DEMAND_COOLDOWN_MS`) and doubles for every round that did not fix the problem, up to 24 hours: a query that stays weak is retried with new candidates (the index has grown) but never hammered. |
+| `cooldown` | This query already scheduled crawling recently. The cooldown starts at 30 minutes (`PRIVASEARCH_DEMAND_COOLDOWN_MS`) and doubles after each completed round that yielded no relevant, unique pages or stronger results, up to 24 hours. Productive rounds reset it. Pending work is never counted as a failed attempt. |
 | `busy` | The demand queue already holds 300 URLs (`PRIVASEARCH_DEMAND_MAX_PENDING`). |
 | `rate_limited` | 30 distinct thin queries already scheduled crawling this hour (`PRIVASEARCH_DEMAND_MAX_PER_HOUR`). |
 | `no_candidates` | Discovery named nothing new. A short cooldown applies so the lookup is not repeated on every search. |
 | `scheduled` | Up to 12 NEW candidate URLs (`PRIVASEARCH_DEMAND_MAX_CANDIDATES`) are queued as `DEMAND` work, priority 100. If everything named is already waiting as demand work, crawling is in progress and nothing more is started. |
+
+The planner checks completed outcomes on the next first-page search for the same salted query hash. An indexed, non-duplicate, non-low-value page matching every query term counts as useful; failures, duplicates and irrelevant pages do not. While tracked work is pending or in flight, discovery is not repeated. Local admission respects the global demand budget even in the middle of a round.
+
+Candidate selection reserves one fifth of each round (at least one slot) for unexplored domains, then prefers domains with useful previous outcomes. History is bounded to 64 domains per query and is deleted with the query ledger. `/status.demand` adds `completed`, `useful` and `usefulPer100`: lifetime aggregate **assessed candidate outcomes**, not a count of every background HTTP fetch. Query text and user identifiers are not stored.
+
+Discovery also searches up to 20 indexed linking pages for topic context. Their bounded outgoing links can name or promote opaque URLs without matching query words in the target address. An explicit `site:` constraint applies to local and provider candidates. This uses existing page text; the current fetch contract still has no anchor text or XML sitemap payload.
 
 Repeated and rephrased searches do not cause crawl storms: the query is reduced to its sorted, de-duplicated, case- and diacritic-folded terms before it is looked up, so "Rust language", "language rust" and "rust  language!" are the same query.
 

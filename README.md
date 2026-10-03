@@ -21,7 +21,7 @@ seeds, discovered links, recrawls ───────────────�
 | --- | --- |
 | Persistent index (SQLite + FTS5): URL, canonical URL, title, description, text, hashes, fetch and change times, link graph; migrates older databases in place | Implemented and tested |
 | Search API with ranking, pagination, relevance signals, index and crawl state, optional bearer token ([docs/search-api.md](docs/search-api.md)) | Implemented and tested |
-| Ranking: relevance, title, address, description, exact phrase, term coverage, freshness, inbound-host links, variant suppression, host diversity ([docs/ranking.md](docs/ranking.md)) | Implemented and tested; weights not tuned on a judged query set |
+| Ranking: adaptive BM25 relevance, title/address/description coverage, field-safe phrases, multi-term snippets, freshness, inbound-domain links, near-duplicate suppression, domain diversity and explicit `site:` scope ([docs/ranking.md](docs/ranking.md)) | Implemented and tested on a small synthetic judged set; not tuned on representative public-web judgments |
 | Demand crawling: a documented "weak results" rule, cooldowns that double while a query stays weak, queue and hourly limits, query-to-URL discovery ([docs/crawling.md](docs/crawling.md)) | Implemented and tested, including against a real Coordinator and node |
 | Background crawler: persistent frontier, per-host politeness, `Retry-After`, backoff, depth and priority, crawl-trap guard, per-host budget | Implemented and tested |
 | Adaptive recrawl from content-hash changes, `304`s and link importance; rare retries of failed URLs | Implemented and tested |

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Calibrate BM25 relevance using each candidate pool's median positive magnitude; add registrable-domain result diversity and explicit `site:` searches.
+- Respect token and field boundaries in phrase matching and select snippets containing multiple whole query terms.
+- Retain long near-duplicates as unindexed copies using bounded fingerprint lookup and verified shingle similarity; recover copies when originals change or disappear.
+- Base demand backoff and source preference on completed useful outcomes, reserve exploration capacity and enforce the demand budget during admission.
+- Discover opaque URLs through linking-page topic context without changing the PrivaNet contract or provider consent policy.
+- Add schema-v5 metadata, incremental fingerprint backfill, assessed-demand quality counters and reproducible synthetic ranking/crawl evaluation.
+
 ## [0.5.0] - 2026-10-02
 
 Crawl quality: a frontier dominated by one giant site (Wikipedia and its language editions, about 18,000 pending URLs) now shares the crawl with independent sites. Schema version 4; **take a backup before first start** (a v4 database is not readable by 0.4.1). Core is unchanged. Details, formulas and measurements: [docs/crawl-quality.md](docs/crawl-quality.md).

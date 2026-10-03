@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { initSchema, inTransaction } from './db.js';
 import { registrableDomain } from './domain.js';
 import { parseCrawlUrl, urlKey } from './url.js';
+import { fingerprint, nearDuplicate } from './similarity.js';
 
 /**
  * Stored page digests, the full-text index over them, and the link graph. Everything here came from an untrusted node
@@ -38,7 +39,8 @@ export class DocumentStore {
 
   /**
    * Stores or refreshes a page. A page whose content is identical to one held under another URL, or whose canonical URL names another page
-   * already held, is a duplicate: kept, not indexed. When the canonical page itself arrives later, pages that pointed at it become duplicates.
+   * already held, is a duplicate: kept, not indexed. Long pages with very similar titles and five-word shingles are also retained as duplicates.
+   * When the canonical page itself arrives later, pages that pointed at it become duplicates.
    */
   upsert(doc: DocumentInput): UpsertResult { return inTransaction(this.db, () => this.upsertWithin(doc)); }
   private upsertWithin(doc: DocumentInput): UpsertResult {
@@ -50,7 +52,13 @@ export class DocumentStore {
     let host = ''; try { host = new URL(doc.url).hostname; } catch { /* host stays empty */ }
     const byHash = this.db.prepare('SELECT url_key FROM documents WHERE content_sha256=? AND url_key<>? AND duplicate_of IS NULL ORDER BY fetched_at, url_key LIMIT 1').get(doc.contentSha256, doc.urlKey) as { url_key: string } | undefined;
     const byCanonical = canonicalKey === null ? undefined : this.db.prepare('SELECT url_key FROM documents WHERE url_key=? AND duplicate_of IS NULL AND (canonical_key IS NULL OR canonical_key<>?)').get(canonicalKey, doc.urlKey) as { url_key: string } | undefined;
-    const original = byCanonical?.url_key ?? byHash?.url_key;
+    const buckets = fingerprint(doc.text);
+    // Bound each posting list before joining: common boilerplate cannot turn every ingest into a scan of the index.
+    const postings = buckets.map(() => 'SELECT url_key FROM (SELECT url_key FROM document_fingerprints WHERE bucket=? AND url_key<>? ORDER BY url_key LIMIT 64)').join(' UNION ALL ');
+    const similar = !byCanonical && !byHash && buckets.length > 0 ? this.db.prepare(`SELECT d.url_key, d.title, d.text
+      FROM (${postings}) f JOIN documents d ON d.url_key=f.url_key WHERE d.duplicate_of IS NULL
+      GROUP BY d.url_key ORDER BY COUNT(*) DESC, d.fetched_at, d.url_key LIMIT 64`).all(...buckets.flatMap(bucket => [bucket, doc.urlKey])) as unknown as Array<{ url_key: string; title: string; text: string }> : [];
+    const original = byCanonical?.url_key ?? byHash?.url_key ?? similar.find(other => nearDuplicate(doc, other))?.url_key;
     this.db.prepare(`INSERT INTO documents (url_key,url,final_url,title,description,canonical_url,language,text,content_sha256,fetched_at,http_status,duplicate_of,canonical_key,host,first_seen_at,last_changed_at,change_count,low_value)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)
       ON CONFLICT(url_key) DO UPDATE SET url=excluded.url, final_url=excluded.final_url, title=excluded.title, description=excluded.description, canonical_url=excluded.canonical_url,
@@ -60,6 +68,9 @@ export class DocumentStore {
         change_count=documents.change_count + CASE WHEN ? AND ? THEN 1 ELSE 0 END`)
       .run(doc.urlKey, doc.url, doc.finalUrl, doc.title, doc.description, doc.canonicalUrl, doc.language, doc.text, doc.contentSha256, doc.fetchedAt, doc.httpStatus, original ?? null,
         canonicalKey, host, previous?.first_seen_at ?? doc.fetchedAt, doc.fetchedAt, doc.lowValue ? 1 : 0, changed ? 1 : 0, changed ? 1 : 0, previous === undefined ? 0 : 1);
+    this.db.prepare('DELETE FROM document_fingerprints WHERE url_key=?').run(doc.urlKey);
+    const putBucket = this.db.prepare('INSERT INTO document_fingerprints (url_key,bucket) VALUES (?,?)');
+    for (const bucket of buckets) putBucket.run(doc.urlKey, bucket);
     // A hash duplicate may still hold the old content after this page changes.
     // Re-evaluate those copies so that content does not disappear from search.
     // Explicit canonical aliases remain aliases even when their bytes differ.
@@ -85,6 +96,7 @@ export class DocumentStore {
     this.db.prepare('INSERT INTO docs_fts (rowid,url_key,title,description,text) VALUES (?,?,?,?,?)').run(id, key, title, description, text);
   }
   private unindex(key: string): void {
+    this.db.prepare('DELETE FROM document_fingerprints WHERE url_key=?').run(key);
     const existing = this.db.prepare('SELECT id FROM docs_index WHERE url_key=?').get(key) as { id: number } | undefined; if (!existing) return;
     this.db.prepare('DELETE FROM docs_fts WHERE rowid=?').run(existing.id); this.db.prepare('DELETE FROM docs_index WHERE id=?').run(existing.id);
   }
@@ -125,11 +137,11 @@ export class DocumentStore {
     this.unindex(urlKey_);
     this.db.prepare('DELETE FROM documents WHERE url_key=?').run(urlKey_);
     this.db.prepare('DELETE FROM links WHERE src_key=?').run(urlKey_);
-    const orphans = this.db.prepare('SELECT url_key, title, description, text FROM documents WHERE duplicate_of=? ORDER BY fetched_at, url_key').all(urlKey_) as unknown as Array<{ url_key: string; title: string; description: string; text: string }>;
-    const [first, ...rest] = orphans; if (!first) return;
-    this.db.prepare('UPDATE documents SET duplicate_of=NULL WHERE url_key=?').run(first.url_key);
-    this.index(first.url_key, first.title, first.description, first.text);
-    for (const other of rest) this.db.prepare('UPDATE documents SET duplicate_of=? WHERE url_key=?').run(first.url_key, other.url_key);
+    const orphans = this.db.prepare(`SELECT url_key AS urlKey, url, final_url AS finalUrl, title, description,
+      canonical_url AS canonicalUrl, language, text, content_sha256 AS contentSha256,
+      fetched_at AS fetchedAt, http_status AS httpStatus, low_value AS lowValue
+      FROM documents WHERE duplicate_of=? ORDER BY fetched_at, url_key`).all(urlKey_) as unknown as DocumentInput[];
+    for (const orphan of orphans) this.upsertWithin(orphan);
   }
 
   /** Plain full-text search, best `bm25` first. The ranker (ranking.ts) is what the API uses; this stays for tests and tools. */
@@ -141,15 +153,42 @@ export class DocumentStore {
   }
 
   /** Up to `limit` indexed pages matching the query (all terms, or any term), with the raw `bm25` score for the ranker. */
-  candidates(query: string, mode: 'AND' | 'OR', limit: number): Candidate[] {
+  candidates(query: string, mode: 'AND' | 'OR', limit: number, site?: string): Candidate[] {
     const match = toMatchQuery(query, mode); if (!match) return [];
     // Rank first, join after: the best `limit` full-text rows are picked by bm25 alone, and only those are joined to their pages. Joining first read a page row for every
     // page matching a common word (tens of thousands) just to throw all but `limit` of them away.
-    const rows = this.db.prepare(`SELECT d.url_key AS urlKey, d.url AS url, d.final_url AS finalUrl, d.title AS title, d.description AS description, d.text AS text, COALESCE(d.host,'') AS host,
-        d.canonical_key AS canonicalKey, d.fetched_at AS fetchedAt, COALESCE(d.last_changed_at, d.fetched_at) AS lastChangedAt, d.http_status AS httpStatus, d.low_value AS lowValue, f.ftsScore AS ftsScore
-      FROM (SELECT url_key, bm25(docs_fts, 0.0, 5.0, 2.0, 1.0) AS ftsScore FROM docs_fts WHERE docs_fts MATCH ? ORDER BY ftsScore, url_key LIMIT ?) f
-      JOIN documents d ON d.url_key = f.url_key WHERE d.duplicate_of IS NULL ORDER BY f.ftsScore, d.url_key`).all(match, Math.min(Math.max(1, limit), 500)) as unknown as Candidate[];
+    const fields = `d.url_key AS urlKey, d.url AS url, d.final_url AS finalUrl, d.title AS title, d.description AS description, d.text AS text, COALESCE(d.host,'') AS host,
+      d.canonical_key AS canonicalKey, d.fetched_at AS fetchedAt, COALESCE(d.last_changed_at, d.fetched_at) AS lastChangedAt, d.http_status AS httpStatus, d.low_value AS lowValue`;
+    const cap = Math.min(Math.max(1, limit), 500);
+    // A site filter applies BEFORE the pool limit, so a large unrelated site cannot crowd out requested results.
+    const rows = (site ? this.db.prepare(`SELECT ${fields}, bm25(docs_fts, 0.0, 5.0, 2.0, 1.0) AS ftsScore
+      FROM docs_fts JOIN documents d ON d.url_key=docs_fts.url_key
+      WHERE docs_fts MATCH ? AND d.duplicate_of IS NULL AND (d.host=? OR d.host LIKE ?)
+      ORDER BY ftsScore, d.url_key LIMIT ?`).all(match, site, `%.${site}`, cap)
+      : this.db.prepare(`SELECT ${fields}, f.ftsScore AS ftsScore
+        FROM (SELECT url_key, bm25(docs_fts, 0.0, 5.0, 2.0, 1.0) AS ftsScore FROM docs_fts WHERE docs_fts MATCH ? ORDER BY ftsScore, url_key LIMIT ?) f
+        JOIN documents d ON d.url_key = f.url_key WHERE d.duplicate_of IS NULL ORDER BY f.ftsScore, d.url_key`).all(match, cap)) as unknown as Candidate[];
     return rows.map(r => ({ ...r, fetchedAt: Number(r.fetchedAt), lastChangedAt: Number(r.lastChangedAt), ftsScore: Number(r.ftsScore), httpStatus: Number(r.httpStatus), lowValue: Number(r.lowValue) === 1 }));
+  }
+
+  /** Only indexed, useful pages matching all terms count as productive demand-crawl outcomes. */
+  usefulMatch(key: string, query: string): boolean {
+    const match = toMatchQuery(query); if (!match) return false;
+    // Constrain FTS by rowid, not its unindexed URL key: a common term must not scan all matching documents for each outcome.
+    return this.db.prepare(`SELECT 1 FROM docs_fts WHERE rowid=(SELECT id FROM docs_index WHERE url_key=?) AND docs_fts MATCH ?
+      AND EXISTS (SELECT 1 FROM documents WHERE url_key=? AND duplicate_of IS NULL AND low_value=0) LIMIT 1`).get(key, match, key) !== undefined;
+  }
+
+  /** Backfill an upgraded index in small, resumable batches; no whole-index scan during a search or startup. */
+  backfillFingerprints(limit = 100): number {
+    return inTransaction(this.db, () => {
+      const cursor = (this.db.prepare(`SELECT v FROM meta WHERE k='fingerprint_cursor'`).get() as { v: string } | undefined)?.v ?? '';
+      const rows = this.db.prepare('SELECT url_key, text FROM documents WHERE url_key>? AND duplicate_of IS NULL ORDER BY url_key LIMIT ?').all(cursor, Math.max(1, Math.min(1000, Math.trunc(limit)))) as unknown as Array<{ url_key: string; text: string }>;
+      const put = this.db.prepare('INSERT OR IGNORE INTO document_fingerprints (url_key,bucket) VALUES (?,?)');
+      for (const row of rows) for (const bucket of fingerprint(row.text)) put.run(row.url_key, bucket);
+      if (rows.length > 0) this.db.prepare(`INSERT INTO meta (k,v) VALUES ('fingerprint_cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).run(rows[rows.length - 1]!.url_key);
+      return rows.length;
+    });
   }
 
   get(key: string): { url: string; title: string; contentSha256: string; fetchedAt: number; lastChangedAt: number; changeCount: number; duplicateOf: string | null } | undefined {

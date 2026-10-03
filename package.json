@@ -16,7 +16,8 @@
     "start": "node dist/src/main.js",
     "serve": "node dist/src/main.js",
     "crawl": "node dist/src/crawl.js",
-    "frontier": "node dist/src/frontier-cli.js"
+    "frontier": "node dist/src/frontier-cli.js",
+    "evaluate": "npm run build && node dist/tests/evaluation/run.js"
   },
   "dependencies": {
     "@privanet/protocol": "0.3.0-alpha.5",
