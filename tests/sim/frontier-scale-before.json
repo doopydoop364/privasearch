@@ -1,0 +1,1 @@
+{"pending":100000,"insertPerSec":3897,"insertAvgMs":0.26,"actualPending":100000,"leaseMsP50":5.57,"leaseMsP99":19.86,"leaseMsMax":22.94,"completeAvgMs":0.33,"leased":2400,"statsMs":0.51,"concentrationMs":0.86,"analyzeMs":198.37,"pruneDryRunMs":3721.77,"pruneCandidates":95602,"dbMB":41.4}

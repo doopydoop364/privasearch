@@ -80,3 +80,11 @@ Counters for operators (authenticated like `/search`); never URLs or queries.
 ## Stability
 
 Fields may be added within `apiVersion` 1. A removed or changed field would bump `apiVersion`. `score` is for ordering and explanation, not a probability, and its scale may be retuned; do not store it.
+
+## Compact reporting
+
+`GET /summary` uses the same bearer-token authentication as `/status`. It returns `schema_version: 1`, `generated_at`, scalar document/frontier counts, duplicate ratio, crawler state/uptime, API health, numeric concentration, recent aggregate errors, and three lists bounded to 20 registrable domains each: `top_pending`, `top_failures`, `top_low_yield`. No document bodies, URLs, query strings, headers or transport error messages are included. `/status` remains available and includes these bounded domain diagnostics under `frontier`.
+
+Domain rows include pending/in-flight counts, cumulative `admitted`, `retained_urls`, `fetches` (lease attempts, including submissions that obtained no result), useful yield over evaluated outcomes, failure/blocked/challenge ratios, recent success EWMA, admitted-to-lease ratio, cooldown/recovery state, cooldown deadline and elapsed time since the last useful fetch. Failure totals retain the existing lifetime domain error counters; ratios/recent success use post-upgrade evaluated evidence. Unknown yield/last-success values are null. Redirects, probes and sitemap probes are neutral; successful 304s count as useful only if a useful indexed document is held. Recent errors use 60 one-minute buckets covering the current minute and previous 59 minutes; history expires after a day.
+
+Core's reporting service exposes `/crawling/api/summary` (also `/api/summary` and `/summary`). It reads the dashboard's saved PrivaSearch `/status` and copies only allowlisted numeric/domain fields. Older dashboards lacking the new fields return `domain_metrics_available: false`, empty domain lists and null recent errors. Deploy both components and verify this flag before using the lists for daily reporting. Dashboard freshness and failed poll counts are included; upstream error messages are replaced with a fixed code.

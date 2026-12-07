@@ -5,7 +5,7 @@ import { FetchResultSchema } from './privanet/contract.js';
 import type { FetchResult } from './privanet/contract.js';
 import { TransportError } from './privanet/transport.js';
 import type { FetchTransport } from './privanet/transport.js';
-import { languagePreferred, looksLikeSoft404, looksThin } from './language.js';
+import { languagePreferred, looksLikeSoft404, looksThin, looksLikeAccessGate } from './language.js';
 import { pathShares, words } from './scoring.js';
 import { idempotencyKeyFor, parseCrawlUrl, urlKey } from './url.js';
 import { waitForWake } from './wait.js';
@@ -165,16 +165,18 @@ export class Crawler {
     if (item.source === 'sitemap') { this.ingestSitemap(item, page.text ?? '', summary, now); return; } // a sitemap is a list of names, not a page: never indexed
     let stored: { duplicateOf?: string; changed: boolean } | undefined; let kind: 'useful' | 'duplicate' | 'low_value' | undefined;
     // A short "not found" page served with HTTP 200, or a page with almost nothing on it: kept (down-ranked, never deleted) and counted against its domain's yield.
-    const lowValue = looksLikeSoft404(page.title ?? '', page.text ?? '', page.links.length) || looksThin(page.text ?? '', page.links.length);
-    if (result.indexing?.noindex) { this.o.documents.remove(item.urlKey); } // the site asked not to be indexed: drop anything held, and keep its links out of the graph
+    const challenge = looksLikeAccessGate(page.title ?? '', page.text ?? '');
+    const lowValue = challenge || looksLikeSoft404(page.title ?? '', page.text ?? '', page.links.length) || looksThin(page.text ?? '', page.links.length);
+    if (result.indexing?.noindex) { this.o.documents.remove(item.urlKey); frontier.recordPage(item.urlKey, 'low_value', now, challenge); return; } // the site asked not to be indexed: drop anything held, and keep its links out of the graph
     else {
       stored = this.o.documents.upsert({
         urlKey: item.urlKey, url: item.url, finalUrl: result.finalUrl ?? item.url, title: page.title ?? '', description: page.description ?? '',
         canonicalUrl: page.canonicalUrl ?? null, language: page.language ?? null, text: page.text ?? '', contentSha256: result.contentSha256 ?? '', fetchedAt: result.fetchedAtMs, httpStatus: result.httpStatus ?? 200, lowValue });
       if (stored.duplicateOf) summary.duplicates++; else summary.indexed++;
       if (stored.changed && !stored.duplicateOf) summary.changed++;
-      kind = stored.duplicateOf ? 'duplicate' : lowValue ? 'low_value' : 'useful'; frontier.recordPage(item.urlKey, kind, now);
+      kind = stored.duplicateOf ? 'duplicate' : lowValue ? 'low_value' : 'useful'; frontier.recordPage(item.urlKey, kind, now, challenge);
     }
+    if (kind === 'low_value' || kind === 'duplicate') { if (stored) this.o.documents.setLinks(item.urlKey, item.host, []); return; }
     if (result.indexing?.nofollow) { if (stored) this.o.documents.setLinks(item.urlKey, item.host, []); return; }
     // Discovered links become public-queue work. Which links, and how many: see `chooseLinks`. Priorities are computed by the frontier from the link's facts.
     const graph: Array<{ key: string; url: string; host: string }> = []; const candidates: LinkCandidate[] = [];

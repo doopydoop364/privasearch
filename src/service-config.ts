@@ -99,6 +99,11 @@ function parsePolicy(env: Record<string, string | undefined>): FrontierOptions {
   const int = (name: string, fallback: number | undefined, min: number, max: number): number | undefined => (env[name] === undefined || env[name] === '' ? fallback : integer(name, env[name], 0, min, max));
   const out: FrontierOptions = {};
   const set = <K extends keyof FrontierOptions>(key: K, value: FrontierOptions[K]) => { if (value !== undefined) out[key] = value; };
+  set('initialPendingPerDomain', int('PRIVASEARCH_INITIAL_PENDING_PER_DOMAIN', undefined, 1, 100000000));
+  set('lowYieldPendingPerDomain', int('PRIVASEARCH_LOW_YIELD_PENDING_PER_DOMAIN', undefined, 1, 100000000));
+  set('lowYieldMinSamples', int('PRIVASEARCH_LOW_YIELD_MIN_SAMPLES', undefined, 2, 10000));
+  set('domainCooldownMs', int('PRIVASEARCH_DOMAIN_COOLDOWN_MS', undefined, 1000, 604800000));
+  set('domainMaxCooldownMs', int('PRIVASEARCH_DOMAIN_MAX_COOLDOWN_MS', undefined, 1000, 604800000));
   set('maxPendingPerDomain', int('PRIVASEARCH_MAX_PENDING_PER_DOMAIN', undefined, 1, 10_000_000)); set('maxPendingPerFamily', int('PRIVASEARCH_MAX_PENDING_PER_FAMILY', undefined, 1, 10_000_000));
   set('maxPendingTotal', int('PRIVASEARCH_MAX_PENDING_TOTAL', undefined, 1, 100_000_000)); set('domainConcurrency', int('PRIVASEARCH_DOMAIN_CONCURRENCY', undefined, 1, 64));
   set('familyConcurrency', int('PRIVASEARCH_FAMILY_CONCURRENCY', undefined, 1, 256)); set('saturationPages', int('PRIVASEARCH_SATURATION_PAGES', undefined, 1, 10_000_000));
@@ -124,6 +129,16 @@ function parsePolicy(env: Record<string, string | undefined>): FrontierOptions {
   }
   if (env.PRIVASEARCH_DOMAIN_FAMILIES) { try { out.families = parseFamilies(env.PRIVASEARCH_DOMAIN_FAMILIES); } catch { throw new ConfigError(['PRIVASEARCH_DOMAIN_FAMILIES'], 'PRIVASEARCH_DOMAIN_FAMILIES must look like family=domain.org,other.org;family2=third.org, with no domain in two families'); } }
   try { resolvePolicy(out); }
-  catch (error) { throw new ConfigError(['PRIVASEARCH_MAX_PENDING_PER_DOMAIN', 'PRIVASEARCH_MAX_PENDING_PER_FAMILY'], error instanceof RangeError ? error.message : 'invalid crawl-quality settings'); }
+  catch (error) {
+    const message = error instanceof RangeError ? error.message : 'invalid crawl-quality settings';
+    const settings: Record<string, string[]> = {
+      domainMaxCooldownMs: ['PRIVASEARCH_DOMAIN_COOLDOWN_MS', 'PRIVASEARCH_DOMAIN_MAX_COOLDOWN_MS'],
+      domainCooldownMs: ['PRIVASEARCH_DOMAIN_COOLDOWN_MS'],
+      initialPendingPerDomain: ['PRIVASEARCH_INITIAL_PENDING_PER_DOMAIN'],
+      lowYieldPendingPerDomain: ['PRIVASEARCH_LOW_YIELD_PENDING_PER_DOMAIN'],
+      lowYieldMinSamples: ['PRIVASEARCH_LOW_YIELD_MIN_SAMPLES'],
+    };
+    throw new ConfigError(settings[message.split(' ')[0] ?? ''] ?? ['PRIVASEARCH_MAX_PENDING_PER_DOMAIN', 'PRIVASEARCH_MAX_PENDING_PER_FAMILY'], message);
+  }
   return out;
 }

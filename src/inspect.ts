@@ -8,6 +8,7 @@ export type SeedVerdict = 'HEALTHY' | 'NOT_YET_FETCHED' | 'REDIRECTED' | 'BLOCKE
 export interface SeedHealth { url: string; domain: string; seedClass: string | null; state: string; verdict: SeedVerdict; lastOutcome: string | null; lastHttp: number | null; attempts: number; fetchedAgoSec: number | null; domainPending: number; domainCrawled: number; domainYield: number }
 export interface DomainDetail {
   domain: string; family: string; seedClass: string | null; pending: number; inFlight: number; crawled: number; failed: number; rows: number; fetched: number; useful: number; duplicates: number; lowValue: number; errors: number;
+  health?: Record<string, number | string | null>;
   yield: number; referringDomains: number; hosts: Array<{ host: string; rows: number; failures: number; backoffSec: number; delaySec: number }>; topPending: Array<{ url: string; priority: number; depth: number; source: string; external: boolean }>;
   outcomes: Record<string, number>; documents: number; sources: Record<string, number>;
 }
@@ -37,12 +38,13 @@ export function domainDetail(dbPath: string, domain: string, now: number): Domai
   const db = open(dbPath);
   try {
     const d = db.prepare('SELECT * FROM domains WHERE domain=?').get(domain.toLowerCase()) as Record<string, number | string | null> | undefined; if (!d) return undefined;
+    const health = db.prepare("SELECT 1 FROM sqlite_master WHERE name='domain_health'").get() ? db.prepare('SELECT * FROM domain_health WHERE domain=?').get(String(d.domain)) as Record<string, number | string | null> | undefined : undefined;
     const all = (sql: string, ...a: Array<string | number>) => db.prepare(sql).all(...a) as unknown as Array<Record<string, number | string | null>>;
     const hosts = all(`SELECT u.host, COUNT(*) AS rows, COALESCE(h.failures,0) AS failures, COALESCE(h.backoff_until,0) AS backoff, COALESCE(h.next_allowed_at,0) AS delay FROM urls u LEFT JOIN hosts h ON h.host = u.host WHERE u.domain = ? GROUP BY u.host ORDER BY rows DESC, u.host LIMIT 25`, String(d.domain))
       .map(h => ({ host: String(h.host), rows: Number(h.rows), failures: Number(h.failures), backoffSec: Math.max(0, Math.round((Number(h.backoff) - now) / 1000)), delaySec: Math.max(0, Math.round((Number(h.delay) - now) / 1000)) }));
     const topPending = all(`SELECT url, priority, depth, source, external FROM urls WHERE domain = ? AND state='PENDING' ORDER BY priority DESC, url_key LIMIT 10`, String(d.domain)).map(r => ({ url: String(r.url), priority: Number(r.priority), depth: Number(r.depth), source: String(r.source), external: Number(r.external) === 1 }));
     const tally = (sql: string): Record<string, number> => Object.fromEntries(all(sql, String(d.domain)).map(r => [String(r.k), Number(r.n)]));
-    return { domain: String(d.domain), family: String(d.family), seedClass: d.seed_class === null ? null : String(d.seed_class), pending: Number(d.pending), inFlight: Number(d.in_flight), crawled: Number(d.done), failed: Number(d.failed), rows: Number(d.urls),
+    return { ...(health ? { health } : {}), domain: String(d.domain), family: String(d.family), seedClass: d.seed_class === null ? null : String(d.seed_class), pending: Number(d.pending), inFlight: Number(d.in_flight), crawled: Number(d.done), failed: Number(d.failed), rows: Number(d.urls),
       fetched: Number(d.fetched), useful: Number(d.useful), duplicates: Number(d.duplicates), lowValue: Number(d.low_value), errors: Number(d.errors), yield: Math.round(Number(d.yield) * 1000) / 1000, referringDomains: Number(d.ref_domains), hosts, topPending,
       outcomes: tally(`SELECT COALESCE(last_outcome,'NONE') AS k, COUNT(*) AS n FROM urls WHERE domain = ? GROUP BY k`), sources: tally(`SELECT source AS k, COUNT(*) AS n FROM urls WHERE domain = ? GROUP BY k`),
       documents: Number((db.prepare('SELECT COUNT(*) AS n FROM documents WHERE host = ? OR host LIKE ?').get(String(d.domain), `%.${String(d.domain)}`) as { n: number }).n) };
@@ -56,7 +58,7 @@ export function formatSeeds(list: SeedHealth[]): string {
 }
 export function formatDomain(d: DomainDetail): string {
   return [`Domain ${d.domain} (family ${d.family}${d.seedClass ? `, seed class ${d.seedClass}` : ''})`, `Rows ${d.rows}: pending ${d.pending}, in flight ${d.inFlight}, crawled ${d.crawled}, failed ${d.failed}; ${d.documents} stored page(s)`,
-    `Fetched ${d.fetched}: useful ${d.useful}, duplicate ${d.duplicates}, low-value ${d.lowValue}, errors ${d.errors}; yield ${d.yield}; ${d.referringDomains} independent referring domain(s)`, `Sources: ${JSON.stringify(d.sources)}`, `Last outcomes: ${JSON.stringify(d.outcomes)}`,
+    `Fetched ${d.fetched}: useful ${d.useful}, duplicate ${d.duplicates}, low-value ${d.lowValue}, errors ${d.errors}; yield ${d.yield}; ${d.referringDomains} independent referring domain(s)`, `Health: ${JSON.stringify(d.health ?? {})}`, `Sources: ${JSON.stringify(d.sources)}`, `Last outcomes: ${JSON.stringify(d.outcomes)}`,
     'Hosts:', ...d.hosts.map(h => `  ${String(h.rows).padStart(7)} rows  failures ${h.failures}${h.backoffSec ? `, backing off ${h.backoffSec}s` : ''}${h.delaySec ? `, delay ${h.delaySec}s` : ''}  ${h.host}`),
     'Top pending:', ...d.topPending.map(p => `  ${String(p.priority).padStart(3)}  depth ${p.depth}  ${p.source}${p.external ? ' (external)' : ''}  ${p.url}`)].join('\n');
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Bound public admission by domain evidence, persist adaptive cooldowns with one recovery probe, and trim never-fetched discovery backlogs while preserving explicit work.
+- Count robots/auth/rate-limit/Core failures and noindex pages against yield; detect short access gates and thin pages independently of link count; stop low-value/duplicate/noindex fanout.
+- Preserve the fair 70/20/10 scheduler, with exploration eligibility based on attempts, demand refresh promotion, and suppression filtering before recrawl candidate limits.
+- Add schema-v6 domain health/admission counters and bounded error buckets, authenticated `/summary`, expanded status/domain tooling, and reproducible low-yield/recovery regressions. See [audit results](docs/low-yield-audit.md).
+
 - Calibrate BM25 relevance using each candidate pool's median positive magnitude; add registrable-domain result diversity and explicit `site:` searches.
 - Respect token and field boundaries in phrase matching and select snippets containing multiple whole query terms.
 - Retain long near-duplicates as unindexed copies using bounded fingerprint lookup and verified shingle similarity; recover copies when originals change or disappear.

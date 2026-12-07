@@ -17,7 +17,7 @@ const cliEnv = { ...process.env, NODE_NO_WARNINGS: '1' };
 
 function build() {
   const dir = mkdtempSync(join(tmpdir(), 'privasearch-tools-')); const path = join(dir, 'p.sqlite'); const db = openDatabase(path);
-  const f = new Frontier(db, { hostDelayMs: 0, maxUrlsPerHost: 1e6, maxPendingPerDomain: 1e6, maxPendingPerFamily: 1e6, preferredLanguages: ['*'] });
+  const f = new Frontier(db, { initialPendingPerDomain: 10000000, hostDelayMs: 0, maxUrlsPerHost: 1e6, maxPendingPerDomain: 1e6, maxPendingPerFamily: 1e6, preferredLanguages: ['*'] });
   f.add('https://seed.example/', { queue: 'PUBLIC', source: 'seed' }, NOW); f.add('https://asked.example/q', { queue: 'DEMAND', source: 'demand' }, NOW); f.add('https://moved.example/new', { queue: 'PUBLIC', source: 'redirect', depth: 1 }, NOW);
   for (let i = 0; i < 100; i++) f.add(`https://en.big.org/wiki/P${i}`, { queue: 'PUBLIC', priority: 20 + (i % 40), depth: 2, source: 'discovered' }, NOW - (i < 10 ? 60 * DAY : 0));
   for (let i = 0; i < 30; i++) f.add(`https://small${i}.net/page`, { queue: 'PUBLIC', depth: 1, source: 'discovered', external: true }, NOW);
@@ -90,7 +90,7 @@ test('explain refuses a schema 3 database with an instruction instead of guessin
 test('concentration: one domain holding most of the frontier is a warning with numbers, a balanced frontier is not', () => {
   const dir = mkdtempSync(join(tmpdir(), 'privasearch-conc-')); const path = join(dir, 'p.sqlite');
   try {
-    const db = openDatabase(path); const f = new Frontier(db, { maxUrlsPerHost: 1e6, maxPendingPerDomain: 1e6, maxPendingPerFamily: 1e6, preferredLanguages: ['*'] });
+    const db = openDatabase(path); const f = new Frontier(db, { initialPendingPerDomain: 10000000, maxUrlsPerHost: 1e6, maxPendingPerDomain: 1e6, maxPendingPerFamily: 1e6, preferredLanguages: ['*'] });
     for (let i = 0; i < 300; i++) f.add(`https://big.org/p${i}`, { queue: 'PUBLIC', priority: 10, depth: 1, source: 'discovered' }, NOW);
     for (let i = 0; i < 20; i++) f.add(`https://s${i}.net/`, { queue: 'PUBLIC', priority: 10, depth: 1, source: 'discovered' }, NOW);
     const c = f.concentration(NOW); assert.equal(c.pending.topDomain, 'big.org'); assert.ok(c.pending.top1 > 0.9); assert.ok(c.pending.herfindahl > 0.8); assert.ok(c.pending.effectiveDomains < 1.3); assert.equal(c.warnings.length, 2);
@@ -125,7 +125,7 @@ test('seeds: classes come from the seed file, health from what actually happened
   const { seedHealth, formatSeeds, domainDetail, formatDomain } = await import('../src/inspect.js');
   const { dir, path } = build();
   try {
-    const db = openDatabase(path); const f = new Frontier(db, {}); f.markSeedClass('https://seed.example/', 'official');
+    const db = openDatabase(path); const f = new Frontier(db, { initialPendingPerDomain: 10000000 }); f.markSeedClass('https://seed.example/', 'official');
     db.prepare(`UPDATE urls SET state='DONE', last_outcome='FETCHED', last_http=200, fetched_at=? WHERE url='https://seed.example/'`).run(NOW);
     f.add('https://dead.example/', { queue: 'PUBLIC', source: 'seed' }, NOW); db.prepare(`UPDATE urls SET state='DONE', last_outcome='HTTP_ERROR', last_http=404 WHERE url='https://dead.example/'`).run();
     f.add('https://moved.example/start', { queue: 'PUBLIC', source: 'seed' }, NOW); db.prepare(`UPDATE urls SET state='DONE', last_outcome='REDIRECT' WHERE url='https://moved.example/start'`).run(); db.close();

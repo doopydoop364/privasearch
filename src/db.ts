@@ -17,9 +17,10 @@ import { urlKey } from './url.js';
  * `domains`, `states`, `domain_links` tables. The per-domain and per-state counters are maintained by TRIGGERS on `urls`, in the same transaction as every
  * state change, so they cannot drift (a crash or a rollback takes the counters with it) and no code path can forget to update them. `rebuildCounters`
  * recomputes them from `urls` (used by the migration and by the consistency test). The migration runs in ONE transaction: it applies completely or not at all.
+ * Schema version 6 adds persistent domain health/cooldowns, cumulative admission counters and bounded recent error buckets.
  * Schema version 5 adds approximate-content fingerprints and a bounded demand-outcome ledger, with numeric progress counters and no query text.
  */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS documents (
@@ -180,6 +181,31 @@ function migrateV5(db: DatabaseSync): void {
   });
 }
 
+/** Persistent behaviour evidence; additive and atomic, without rewriting the URL frontier. */
+function migrateV6(db: DatabaseSync): void {
+  inTransaction(db, () => {
+    db.exec(`CREATE TABLE IF NOT EXISTS domain_health (
+      domain TEXT PRIMARY KEY REFERENCES domains(domain) ON DELETE CASCADE,
+      admitted INTEGER NOT NULL DEFAULT 0,
+      samples INTEGER NOT NULL DEFAULT 0, successes INTEGER NOT NULL DEFAULT 0,
+      failures INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, challenges INTEGER NOT NULL DEFAULT 0,
+      bad_streak INTEGER NOT NULL DEFAULT 0, recent_success REAL NOT NULL DEFAULT 0.5,
+      last_useful_at INTEGER, cooldown_until INTEGER NOT NULL DEFAULT 0,
+      cooldown_level INTEGER NOT NULL DEFAULT 0, last_sample_at INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    INSERT OR IGNORE INTO domain_health(domain,admitted) SELECT domain,urls FROM domains;
+    CREATE TRIGGER IF NOT EXISTS domain_health_admission AFTER INSERT ON urls WHEN NEW.domain IS NOT NULL BEGIN
+      INSERT OR IGNORE INTO domains(domain, first_seen) VALUES (NEW.domain, NEW.discovered_at);
+      INSERT INTO domain_health(domain,admitted) VALUES (NEW.domain,1) ON CONFLICT(domain) DO UPDATE SET admitted=admitted+1;
+    END;
+    CREATE INDEX IF NOT EXISTS domains_untried ON domains(vtime) WHERE pending>0 AND leased<5;
+    CREATE TABLE IF NOT EXISTS crawl_error_buckets (
+      minute INTEGER PRIMARY KEY, errors INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, challenges INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    PRAGMA user_version=6;`);
+  });
+}
+
 export function initSchema(db: DatabaseSync): void {
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
   db.exec(TABLES);
@@ -214,6 +240,7 @@ export function initSchema(db: DatabaseSync): void {
     }
     if (version < 4) migrateV4(db); // creates the v4 structures, backfills, installs the triggers and sets user_version=4, all in one transaction
     if (version < 5) migrateV5(db);
+    if (version < 6) migrateV6(db);
   }
 }
 

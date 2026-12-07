@@ -48,4 +48,15 @@ export function looksLikeSoft404(title: string, text: string, linkCount: number)
   return SOFT404.test(title) || SOFT404.test(text.slice(0, 300));
 }
 /** A page with almost nothing to index. */
-export const looksThin = (text: string, linkCount: number): boolean => text.trim().length < 40 && linkCount < 3;
+export function looksThin(text: string, linkCount: number): boolean {
+  void linkCount; // Navigation volume does not make a short body indexable.
+  return text.trim().length < 40;
+}
+
+/** Short access interstitials, regardless of navigation fanout; long articles discussing login stay useful. */
+export function looksLikeAccessGate(title: string, text: string): boolean {
+  if (text.trim().length >= 600) return false;
+  const primaryLoginTitle = /(?:^|[|•–—:-]\s*)(?:log ?in|sign ?in|sign ?up)\b/i.test(title);
+  const gate = /\b(sign in to continue|log in to continue|login required|verify (you are|you're) human|checking your browser|enable javascript and cookies|enable javascript to (view|use|continue)|javascript (is )?required|access denied|just a moment)\b/i;
+  return primaryLoginTitle || gate.test(`${title} ${text}`);
+}

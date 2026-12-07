@@ -11,7 +11,7 @@ const site = (pages: Record<string, ReturnType<typeof pageResult>>) => (input: {
 
 test('end to end through the fake path: seed, crawl, discover, recrawl politely, index and search', async () => {
   const pages = {
-    'https://a.example/': pageResult('https://a.example/', at, { title: 'Alpine hiking guide', text: 'Trails, huts and passes in the Alps.', links: [{ url: 'https://a.example/routes?utm_source=feed#top' }, { url: 'https://b.example/' }, { url: 'https://a.example/skip', nofollow: true }, { url: 'ftp://a.example/x' }, { url: 'http://127.0.0.1/admin' }] }),
+    'https://a.example/': pageResult('https://a.example/', at, { title: 'Alpine hiking guide', text: 'Trails, huts and passes in the Alps, with detailed hiking safety advice.', links: [{ url: 'https://a.example/routes?utm_source=feed#top' }, { url: 'https://b.example/' }, { url: 'https://a.example/skip', nofollow: true }, { url: 'ftp://a.example/x' }, { url: 'http://127.0.0.1/admin' }] }),
     'https://a.example/routes': pageResult('https://a.example/routes', at, { title: 'Routes', text: 'Ridge routes above the treeline.' }),
     'https://b.example/': pageResult('https://b.example/', at, { title: 'Harbour tides', text: 'Tide tables for the harbour.' }),
   };
@@ -123,7 +123,7 @@ test('duplicate content under another URL is kept but not indexed; noindex and 4
   assert.deepEqual(r.documents.count(), { documents: 3, indexed: 2, duplicates: 1 }); // orig + nofol indexed; mirror stored as a duplicate; noindex never stored
   assert.deepEqual(r.documents.search('lighthouses').map(h => h.title), ['Original']);
   assert.equal(r.documents.search('secret').length, 0);
-  assert.notEqual(r.frontier.getByUrl('https://found.example/'), undefined); assert.equal(r.frontier.getByUrl('https://ignored.example/'), undefined);
+  assert.equal(r.frontier.getByUrl('https://found.example/'), undefined); assert.equal(r.frontier.getByUrl('https://ignored.example/'), undefined);
   // A page that becomes noindex or disappears is removed from the index on recrawl.
   r.documents.upsert({ urlKey: urlKey('https://gone.example/'), url: 'https://gone.example/', finalUrl: 'https://gone.example/', title: 'Old', description: '', canonicalUrl: null, language: null, text: 'stale words', contentSha256: 'b'.repeat(64), fetchedAt: at, httpStatus: 200 });
   assert.equal(r.documents.search('stale').length, 1);

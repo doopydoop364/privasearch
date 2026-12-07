@@ -4,7 +4,9 @@
  */
 export interface ExplorePolicy { exploit: number; explore: number; wildcard: number }
 export interface CrawlPolicyOptions {
-  /** Pending (not yet crawled) discovered URLs one registrable domain, one operator-defined family, and the whole frontier may hold. Seeds, redirects and demand are exempt. */
+  /** Evidence-based public admission and recovery. Demand still obeys host safety limits. */
+  initialPendingPerDomain?: number; lowYieldPendingPerDomain?: number; lowYieldMinSamples?: number; domainCooldownMs?: number; domainMaxCooldownMs?: number;
+  /** Pending (not yet crawled) discovered URLs one registrable domain, one operator-defined family, and the whole frontier may hold. Seeds and demand are exempt; public redirects share the pending budgets. */
   maxPendingPerDomain?: number; maxPendingPerFamily?: number; maxPendingTotal?: number;
   /** In-flight requests allowed per registrable domain and per family (a host still has at most one). */
   domainConcurrency?: number; familyConcurrency?: number;
@@ -27,11 +29,13 @@ export interface CrawlPolicyOptions {
   trackingParams?: string[];
 }
 export interface ResolvedCrawlPolicy {
+  initialPendingPerDomain: number; lowYieldPendingPerDomain: number; lowYieldMinSamples: number; domainCooldownMs: number; domainMaxCooldownMs: number;
   maxPendingPerDomain: number; maxPendingPerFamily: number; maxPendingTotal: number; domainConcurrency: number; familyConcurrency: number; saturationPages: number; minWeight: number; yieldHalfLifeMs: number;
   explore: ExplorePolicy; preferredLanguages: string[]; languageMode: 'filter' | 'deprioritize';
   maxInternalLinksPerPage: number; maxExternalLinksPerPage: number; maxSiblingLinksPerPage: number; externalBonus: number; relevanceBonus: number; trackingParams: string[];
 }
 export const DEFAULT_POLICY: ResolvedCrawlPolicy = {
+  initialPendingPerDomain: 64, lowYieldPendingPerDomain: 8, lowYieldMinSamples: 8, domainCooldownMs: 3600000, domainMaxCooldownMs: 86400000,
   maxPendingPerDomain: 3000, maxPendingPerFamily: 6000, maxPendingTotal: 500000, domainConcurrency: 2, familyConcurrency: 4, saturationPages: 200, minWeight: 0.05, yieldHalfLifeMs: 7 * 86400000,
   explore: { exploit: 70, explore: 20, wildcard: 10 }, preferredLanguages: ['en'], languageMode: 'deprioritize',
   maxInternalLinksPerPage: 25, maxExternalLinksPerPage: 40, maxSiblingLinksPerPage: 2, externalBonus: 12, relevanceBonus: 6, trackingParams: [],
@@ -42,6 +46,11 @@ export function resolvePolicy(options: CrawlPolicyOptions = {}): ResolvedCrawlPo
   const known = Object.fromEntries(Object.entries(options).filter(([k, v]) => v !== undefined && k in DEFAULT_POLICY));
   const out = { ...DEFAULT_POLICY, ...known } as ResolvedCrawlPolicy;
   const int = (name: string, v: number, min: number, max: number) => { if (!Number.isInteger(v) || v < min || v > max) throw new RangeError(`${name} must be an integer from ${min} to ${max}`); };
+  int('initialPendingPerDomain', out.initialPendingPerDomain, 1, 100000000);
+  int('lowYieldPendingPerDomain', out.lowYieldPendingPerDomain, 1, 100000000);
+  int('lowYieldMinSamples', out.lowYieldMinSamples, 2, 10000);
+  int('domainCooldownMs', out.domainCooldownMs, 1000, 604800000);
+  int('domainMaxCooldownMs', out.domainMaxCooldownMs, out.domainCooldownMs, 604800000);
   int('maxPendingPerDomain', out.maxPendingPerDomain, 1, 10_000_000); int('maxPendingPerFamily', out.maxPendingPerFamily, 1, 10_000_000); int('maxPendingTotal', out.maxPendingTotal, 1, 100_000_000);
   int('domainConcurrency', out.domainConcurrency, 1, 64); int('familyConcurrency', out.familyConcurrency, 1, 256); int('saturationPages', out.saturationPages, 1, 10_000_000);
   int('maxInternalLinksPerPage', out.maxInternalLinksPerPage, 0, 100); int('maxExternalLinksPerPage', out.maxExternalLinksPerPage, 0, 100); int('maxSiblingLinksPerPage', out.maxSiblingLinksPerPage, 0, 100);

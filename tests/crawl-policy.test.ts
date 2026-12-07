@@ -118,7 +118,7 @@ test('crawl traps: calendars, filters, session ids, repeating paths and deep pag
 
 test('through the crawler: trapped links are counted and never queued; the per-host budget bounds what one site can fill', async () => {
   const links = ['https://t.example/about', 'https://t.example/calendar/2031/05?month=6', 'https://t.example/x?sessionid=9', 'https://t.example/a', 'https://t.example/b', 'https://t.example/c'];
-  const r = rig(input => pageResult(input.url, r.time.now, { title: 'T', text: 'hello', links: links.map(url => ({ url })) }), { hostDelayMs: 0, maxUrlsPerHost: 4 });
+  const r = rig(input => pageResult(input.url, r.time.now, { title: 'T', text: 'A useful page with enough text to index and crawl its references.', links: links.map(url => ({ url })) }), { hostDelayMs: 0, maxUrlsPerHost: 4 });
   r.frontier.add('https://t.example/', { queue: 'PUBLIC' }, r.time.now);
   const summary = await r.crawler.runOnce();
   assert.deepEqual([summary.discovered, summary.trapped], [3, 3]); // the seed + 3 links fill the budget of 4; the calendar and session-id links are traps and the last link is over budget
