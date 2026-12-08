@@ -161,6 +161,8 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
 
 export function initSchema(db: DatabaseSync): void {
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+  // Without a limit the WAL file keeps its high-water size on disk (4.5 GB seen in production); this truncates it after a checkpoint resets it.
+  db.exec('PRAGMA journal_size_limit=268435456;');
   db.exec(TABLES);
   for (const [table, column, ddl] of COLUMNS) if (!hasColumn(db, table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
   db.exec(TABLES_V2);
